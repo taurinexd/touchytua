@@ -7,23 +7,27 @@ struct SessionListView: View {
     @Binding var path: [String]
     @State private var showingSettings = false
     @State private var showingNew = false
+    @State private var naming: GroupNaming?
+    @State private var cardFrames: [String: CGRect] = [:]
+    /// The card carried by the finger, if any. Gesture state: whatever
+    /// ends or cancels the gesture puts it down.
+    @GestureState private var lift: CardLift?
+    /// When the last carried card was let go: the release is no tap.
+    @State private var letGoAt = Date.distantPast
+    /// Where the list is on the screen, to draw the carried card over it.
+    @State private var listFrame = CGRect.zero
     /// The sessions put away from this list, kept on this phone.
     @AppStorage("sessionArchive") private var archiveData = Data()
+    /// The groups made by hand, kept on this phone.
+    @AppStorage("sessionGroups") private var groupsData = Data()
 
-    private var archive: SessionArchive { SessionArchive(data: archiveData) }
-
-    private func waitingOnYou(_ session: Session) -> Bool {
-        !connection.state.requests(for: session.id).isEmpty
+    private var shownSessions: ShownSessions {
+        ShownSessions(connection: connection, archive: SessionArchive(data: archiveData), groups: SessionGroups(data: groupsData))
     }
 
-    private var shown: [Session] {
-        let archive = archive
-        return connection.state.sessions.filter { !archive.hides($0, waitingOnYou: waitingOnYou($0)) }
-    }
+    private var shown: [Session] { shownSessions.sessions }
 
-    private var archived: Int {
-        archive.hidden(among: connection.state.sessions, waitingOnYou: waitingOnYou)
-    }
+    private var archived: Int { shownSessions.archived }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -164,7 +168,7 @@ struct SessionListView: View {
     /// How many sessions are put away, and the way to have them back.
     private var bringBack: some View {
         Button {
-            var archive = archive
+            var archive = SessionArchive(data: archiveData)
             archive.bringAllBack()
             archiveData = archive.data
         } label: {
@@ -181,74 +185,123 @@ struct SessionListView: View {
 
     private var list: some View {
         List {
-            ForEach(shown) { session in row(session) }
+            ForEach(shownSessions.items) { item in
+                switch item {
+                case .session(let session):
+                    SessionCardRow(session: session, path: $path, opens: opens)
+                        .simultaneousGesture(carry(session))
+                        .opacity(lift?.id == session.id ? 0.35 : 1)
+                        .dropTarget(target == session.id)
+                        .cardFrame(session.id, in: $cardFrames)
+                        .listCard()
+                case .group(let group):
+                    Button {
+                        if opens() { path.append(group.id) }
+                    } label: {
+                        GroupRow(group: group)
+                    }
+                    .buttonStyle(RowPressStyle())
+                    .dropTarget(target == group.id)
+                    .cardFrame(group.id, in: $cardFrames)
+                    .listCard()
+                    .contextMenu {
+                        Button("Rename", systemImage: "pencil") {
+                            naming = GroupNaming(
+                                title: "Rename group", confirm: "Rename", suggested: group.name,
+                                apply: edit { $0.rename(group, to: $1, at: Date()) })
+                        }
+                    }
+                }
+            }
             if archived > 0 {
-                bringBack
-                    .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                bringBack.listCard()
             }
         }
         .listStyle(.plain)
         .listRowSpacing(10)
         .contentMargins(.top, 6, for: .scrollContent)
         .scrollContentBackground(.hidden)
-        .animation(.default, value: shown)
+        .animation(.default, value: shownSessions.items)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { listFrame = $0 }
+        .scrollDisabled(lift != nil)
+        .overlay(alignment: .topLeading) { carried }
+        .sensoryFeedback(.impact(weight: .medium), trigger: lift?.id) { _, new in new != nil }
+        .sensoryFeedback(.selection, trigger: target) { _, new in new != nil }
+        .groupNaming($naming)
     }
 
-    private func row(_ session: Session) -> some View {
-        Button {
-            path.append(session.id)
-        } label: {
+    /// The card under the carried one.
+    private var target: String? {
+        lift.flatMap { CardLift.target(at: $0.location, frames: cardFrames, carrying: $0.id) }
+    }
+
+    private func opens() -> Bool { lift == nil && Date().timeIntervalSince(letGoAt) > 0.4 }
+
+    /// The carried card, over the list and under the finger.
+    @ViewBuilder private var carried: some View {
+        if let lift, let frame = cardFrames[lift.id],
+           let session = shown.first(where: { $0.id == lift.id }) {
             SessionRow(session: session)
-        }
-        .buttonStyle(RowPressStyle())
-        // No vertical inset: a swipe action is as tall as its row, and
-        // has to line up with the card.
-        .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            if let request = quickRequest(for: session) {
-                Button {
-                    Task { await connection.decide(request.id, allow: true) }
-                } label: {
-                    Label("Approve", systemImage: "checkmark")
-                }
-                .labelStyle(.iconOnly)
-                .tint(Theme.greenDeep)
-            }
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            if let request = quickRequest(for: session) {
-                Button {
-                    Task { await connection.decide(request.id, allow: false) }
-                } label: {
-                    Label("Deny", systemImage: "xmark")
-                }
-                .labelStyle(.iconOnly)
-                .tint(Theme.redDeep)
-            } else if !waitingOnYou(session) {
-                // Away from the list until it is asked something new.
-                Button {
-                    var archive = archive
-                    archive.put(away: session, at: Date())
-                    archiveData = archive.data
-                } label: {
-                    Label("Archive", systemImage: "archivebox")
-                }
-                .labelStyle(.iconOnly)
-                .tint(Theme.archive)
-            }
+                .frame(width: frame.width)
+                .scaleEffect(1.05)
+                .shadow(color: .black.opacity(0.5), radius: 16, y: 8)
+                .position(x: lift.location.x - listFrame.minX, y: lift.location.y - listFrame.minY)
+                .allowsHitTesting(false)
+                .transition(.opacity)
         }
     }
 
-    /// The request a swipe settles: only when the session waits on exactly
-    /// one permission, so a swipe can never answer something unseen.
-    private func quickRequest(for session: Session) -> PendingRequest? {
-        let requests = connection.state.requests(for: session.id)
-        guard session.state == .waiting, requests.count == 1, requests[0].kind == .permission else { return nil }
-        return requests[0]
+    /// Hold a card still to lift it, then carry it onto another.
+    private func carry(_ session: Session) -> some Gesture {
+        LongPressGesture(minimumDuration: CardLift.hold)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
+            .updating($lift) { value, lift, _ in
+                guard case .second(true, let drag) = value, let frame = cardFrames[session.id] else { return }
+                lift = CardLift.carrying(session.id, from: frame, drag: drag.map { ($0.startLocation, $0.location) })
+            }
+            .onEnded { value in
+                letGoAt = Date()
+                guard case .second(true, let drag?) = value, let frame = cardFrames[session.id] else { return }
+                let lift = CardLift.carrying(session.id, from: frame, drag: (drag.startLocation, drag.location))
+                guard let onto = CardLift.target(at: lift.location, frames: cardFrames, carrying: session.id) else { return }
+                for item in shownSessions.items where item.id == onto {
+                    switch item {
+                    case .session(let other): _ = dropped([session.id], on: other)
+                    case .group(let group): _ = dropped([session.id], on: group)
+                    }
+                }
+            }
+    }
+
+    private func edit(_ change: @escaping (inout SessionGroups, String) -> Void) -> (String) -> Void {
+        { name in
+            var groups = SessionGroups(data: groupsData)
+            change(&groups, name)
+            groupsData = groups.data
+        }
+    }
+
+    /// A card let go on another: the two make a new group, named first.
+    private func dropped(_ ids: [String], on target: Session) -> Bool {
+        guard let id = ids.first, id != target.id, shown.contains(where: { $0.id == id }) else { return false }
+        let groups = SessionGroups(data: groupsData)
+        naming = GroupNaming(title: "New group", confirm: "Create", suggested: groups.name(of: target)) { name in
+            var groups = SessionGroups(data: groupsData)
+            groups.join(target.id, to: name, at: Date())
+            groups.join(id, to: name, at: Date())
+            groupsData = groups.data
+        }
+        return true
+    }
+
+    /// A card let go on a group: it joins it.
+    private func dropped(_ ids: [String], on group: SessionGroup) -> Bool {
+        guard let id = ids.first, shown.contains(where: { $0.id == id }),
+              !group.sessions.contains(where: { $0.id == id }) else { return false }
+        var groups = SessionGroups(data: groupsData)
+        groups.join(id, to: group.name, at: Date())
+        groupsData = groups.data
+        return true
     }
 }
 

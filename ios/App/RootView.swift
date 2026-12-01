@@ -14,7 +14,13 @@ struct RootView: View {
             } else {
                 NavigationStack(path: $path) {
                     SessionListView(path: $path)
-                        .navigationDestination(for: String.self) { SessionDetailView(sessionId: $0) }
+                        .navigationDestination(for: String.self) { id in
+                            if id.hasPrefix(SessionGroup.idPrefix) {
+                                GroupView(name: String(id.dropFirst(SessionGroup.idPrefix.count)), path: $path)
+                            } else {
+                                SessionDetailView(sessionId: id)
+                            }
+                        }
                 }
             }
         }

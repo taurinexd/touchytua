@@ -71,6 +71,14 @@ final class DriverTests: XCTestCase {
                 start.press(
                     forDuration: Double(pieces[0]) ?? 1, thenDragTo: start.withOffset(CGVector(dx: number(1), dy: number(2))),
                     withVelocity: .slow, thenHoldForDuration: number(3))
+            case "dragTo":
+                // dragTo:<from>,<onto>: a long press lifts the first, let go on the second.
+                let pieces = argument.split(separator: ",", maxSplits: 1).map(String.init)
+                let from = try find(pieces[0], in: app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                let onto = try find(pieces.count > 1 ? pieces[1] : "", in: app)
+                from.press(
+                    forDuration: 1.5, thenDragTo: onto.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+                    withVelocity: 300, thenHoldForDuration: 1)
             case "scrollDown":
                 app.swipeUp()
             case "scrollUp":

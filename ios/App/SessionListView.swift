@@ -9,21 +9,16 @@ struct SessionListView: View {
     @State private var showingNew = false
     /// The sessions put away from this list, kept on this phone.
     @AppStorage("sessionArchive") private var archiveData = Data()
+    /// The groups made by hand, kept on this phone.
+    @AppStorage("sessionGroups") private var groupsData = Data()
 
-    private var archive: SessionArchive { SessionArchive(data: archiveData) }
-
-    private func waitingOnYou(_ session: Session) -> Bool {
-        !connection.state.requests(for: session.id).isEmpty
+    private var shownSessions: ShownSessions {
+        ShownSessions(connection: connection, archive: SessionArchive(data: archiveData), groups: SessionGroups(data: groupsData))
     }
 
-    private var shown: [Session] {
-        let archive = archive
-        return connection.state.sessions.filter { !archive.hides($0, waitingOnYou: waitingOnYou($0)) }
-    }
+    private var shown: [Session] { shownSessions.sessions }
 
-    private var archived: Int {
-        archive.hidden(among: connection.state.sessions, waitingOnYou: waitingOnYou)
-    }
+    private var archived: Int { shownSessions.archived }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -164,7 +159,7 @@ struct SessionListView: View {
     /// How many sessions are put away, and the way to have them back.
     private var bringBack: some View {
         Button {
-            var archive = archive
+            var archive = SessionArchive(data: archiveData)
             archive.bringAllBack()
             archiveData = archive.data
         } label: {
@@ -181,74 +176,29 @@ struct SessionListView: View {
 
     private var list: some View {
         List {
-            ForEach(shown) { session in row(session) }
+            ForEach(shownSessions.items) { item in
+                switch item {
+                case .session(let session):
+                    SessionCardRow(session: session, path: $path)
+                case .group(let group):
+                    Button {
+                        path.append(group.id)
+                    } label: {
+                        GroupRow(group: group)
+                    }
+                    .buttonStyle(RowPressStyle())
+                    .listCard()
+                }
+            }
             if archived > 0 {
-                bringBack
-                    .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+                bringBack.listCard()
             }
         }
         .listStyle(.plain)
         .listRowSpacing(10)
         .contentMargins(.top, 6, for: .scrollContent)
         .scrollContentBackground(.hidden)
-        .animation(.default, value: shown)
-    }
-
-    private func row(_ session: Session) -> some View {
-        Button {
-            path.append(session.id)
-        } label: {
-            SessionRow(session: session)
-        }
-        .buttonStyle(RowPressStyle())
-        // No vertical inset: a swipe action is as tall as its row, and
-        // has to line up with the card.
-        .listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
-        .swipeActions(edge: .leading, allowsFullSwipe: true) {
-            if let request = quickRequest(for: session) {
-                Button {
-                    Task { await connection.decide(request.id, allow: true) }
-                } label: {
-                    Label("Approve", systemImage: "checkmark")
-                }
-                .labelStyle(.iconOnly)
-                .tint(Theme.greenDeep)
-            }
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            if let request = quickRequest(for: session) {
-                Button {
-                    Task { await connection.decide(request.id, allow: false) }
-                } label: {
-                    Label("Deny", systemImage: "xmark")
-                }
-                .labelStyle(.iconOnly)
-                .tint(Theme.redDeep)
-            } else if !waitingOnYou(session) {
-                // Away from the list until it is asked something new.
-                Button {
-                    var archive = archive
-                    archive.put(away: session, at: Date())
-                    archiveData = archive.data
-                } label: {
-                    Label("Archive", systemImage: "archivebox")
-                }
-                .labelStyle(.iconOnly)
-                .tint(Theme.archive)
-            }
-        }
-    }
-
-    /// The request a swipe settles: only when the session waits on exactly
-    /// one permission, so a swipe can never answer something unseen.
-    private func quickRequest(for session: Session) -> PendingRequest? {
-        let requests = connection.state.requests(for: session.id)
-        guard session.state == .waiting, requests.count == 1, requests[0].kind == .permission else { return nil }
-        return requests[0]
+        .animation(.default, value: shownSessions.items)
     }
 }
 

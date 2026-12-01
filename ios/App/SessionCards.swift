@@ -37,10 +37,12 @@ struct SessionCardRow: View {
     @AppStorage("sessionArchive") private var archiveData = Data()
     let session: Session
     @Binding var path: [String]
+    /// False while the card is being carried: letting it go is no tap.
+    var opens: () -> Bool = { true }
 
     var body: some View {
         Button {
-            path.append(session.id)
+            if opens() { path.append(session.id) }
         } label: {
             SessionRow(session: session)
         }
@@ -138,5 +140,74 @@ extension View {
         listRowInsets(EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 12))
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
+    }
+}
+
+/// A name to ask for: a new group, or a group renamed.
+struct GroupNaming: Identifiable {
+    let id = UUID()
+    let title: String
+    let confirm: String
+    let suggested: String
+    let apply: (String) -> Void
+}
+
+private struct GroupNamingAlert: ViewModifier {
+    @Binding var naming: GroupNaming?
+    @State private var name = ""
+
+    func body(content: Content) -> some View {
+        content
+            .alert(naming?.title ?? "", isPresented: Binding(
+                get: { naming != nil }, set: { if !$0 { naming = nil } })
+            ) {
+                TextField("Name", text: $name)
+                Button(naming?.confirm ?? "OK") { naming?.apply(name) }
+                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("Cancel", role: .cancel) {}
+            }
+            .onChange(of: naming?.id) { _, _ in name = naming?.suggested ?? "" }
+    }
+}
+
+extension View {
+    func groupNaming(_ naming: Binding<GroupNaming?>) -> some View {
+        modifier(GroupNamingAlert(naming: naming))
+    }
+}
+
+extension View {
+    /// Notes where this row is in the list, for `CardLift`.
+    func cardFrame(_ id: String, in frames: Binding<[String: CGRect]>) -> some View {
+        onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frames.wrappedValue[id] = $0 }
+    }
+
+    /// The card under a lifted one: bigger and outlined, as an app icon
+    /// about to make a folder.
+    func dropTarget(_ on: Bool) -> some View {
+        scaleEffect(on ? 1.04 : 1)
+            .overlay {
+                RoundedRectangle(cornerRadius: 14).stroke(Theme.green, lineWidth: 2).opacity(on ? 1 : 0)
+                    .scaleEffect(on ? 1.04 : 1)
+            }
+            .animation(.spring(duration: 0.25), value: on)
+    }
+}
+
+/// A card carried by the finger, iOS-icon style: held still to lift it,
+/// let go on another card to make a group, or on a group to join it.
+struct CardLift: Equatable {
+    /// As long as the Home screen waits before icons can be moved.
+    static let hold = 0.35
+
+    let id: String
+    /// Where the card's centre is, on the screen.
+    var location: CGPoint
+    /// From the finger to the card's centre, so it does not jump.
+    let grip: CGSize
+
+    /// The card under the finger: never the one carried.
+    static func target(at location: CGPoint, frames: [String: CGRect], carrying id: String) -> String? {
+        frames.first { $0.key != id && $0.value.contains(location) }?.key
     }
 }

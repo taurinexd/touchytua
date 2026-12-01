@@ -206,6 +206,15 @@ struct CardLift: Equatable {
     /// From the finger to the card's centre, so it does not jump.
     let grip: CGSize
 
+    /// The card lifted from `frame`, moved as the finger went from `start`
+    /// to `now`; still where it was before the finger moves.
+    static func carrying(_ id: String, from frame: CGRect, drag: (start: CGPoint, now: CGPoint)?) -> CardLift {
+        let centre = CGPoint(x: frame.midX, y: frame.midY)
+        guard let drag else { return CardLift(id: id, location: centre, grip: .zero) }
+        let grip = CGSize(width: centre.x - drag.start.x, height: centre.y - drag.start.y)
+        return CardLift(id: id, location: CGPoint(x: drag.now.x + grip.width, y: drag.now.y + grip.height), grip: grip)
+    }
+
     /// The card under the finger: never the one carried.
     static func target(at location: CGPoint, frames: [String: CGRect], carrying id: String) -> String? {
         frames.first { $0.key != id && $0.value.contains(location) }?.key

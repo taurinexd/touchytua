@@ -9,8 +9,9 @@ struct SessionListView: View {
     @State private var showingNew = false
     @State private var naming: GroupNaming?
     @State private var cardFrames: [String: CGRect] = [:]
-    /// The card carried by the finger, if any.
-    @State private var lift: CardLift?
+    /// The card carried by the finger, if any. Gesture state: whatever
+    /// ends or cancels the gesture puts it down.
+    @GestureState private var lift: CardLift?
     /// When the last carried card was let go: the release is no tap.
     @State private var letGoAt = Date.distantPast
     /// Where the list is on the screen, to draw the carried card over it.
@@ -254,23 +255,15 @@ struct SessionListView: View {
     private func carry(_ session: Session) -> some Gesture {
         LongPressGesture(minimumDuration: CardLift.hold)
             .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-            .onChanged { value in
+            .updating($lift) { value, lift, _ in
                 guard case .second(true, let drag) = value, let frame = cardFrames[session.id] else { return }
-                let centre = CGPoint(x: frame.midX, y: frame.midY)
-                guard let drag else {
-                    if lift == nil { lift = CardLift(id: session.id, location: centre, grip: .zero) }
-                    return
-                }
-                let grip = lift?.grip ?? CGSize(width: centre.x - drag.startLocation.x, height: centre.y - drag.startLocation.y)
-                lift = CardLift(id: session.id,
-                                location: CGPoint(x: drag.location.x + grip.width, y: drag.location.y + grip.height),
-                                grip: grip)
+                lift = CardLift.carrying(session.id, from: frame, drag: drag.map { ($0.startLocation, $0.location) })
             }
-            .onEnded { _ in
-                let onto = target
-                withAnimation(.easeOut(duration: 0.2)) { lift = nil }
+            .onEnded { value in
                 letGoAt = Date()
-                guard let onto else { return }
+                guard case .second(true, let drag?) = value, let frame = cardFrames[session.id] else { return }
+                let lift = CardLift.carrying(session.id, from: frame, drag: (drag.startLocation, drag.location))
+                guard let onto = CardLift.target(at: lift.location, frames: cardFrames, carrying: session.id) else { return }
                 for item in shownSessions.items where item.id == onto {
                     switch item {
                     case .session(let other): _ = dropped([session.id], on: other)

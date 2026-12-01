@@ -5,6 +5,9 @@ struct SettingsView: View {
     @Environment(ConnectionManager.self) private var connection
     @Environment(\.dismiss) private var dismiss
     @State private var confirmingUnpair = false
+    @State private var confirmingReset = false
+    /// The groups made by hand in the list of sessions.
+    @AppStorage("sessionGroups") private var groupsData = Data()
     @State private var scanning = false
     @AppStorage(DictationSettings.holdToSend) private var holdToSend = false
     @AppStorage(DictationSettings.language) private var language = ""
@@ -109,6 +112,18 @@ struct SettingsView: View {
                             .font(Theme.body(13))
                             .foregroundStyle(Theme.textTertiary)
                     }
+                    if SessionGroups(data: groupsData).isEdited {
+                        VStack(alignment: .leading, spacing: 10) {
+                            section("Groups") {
+                                Button("Reset groups") { confirmingReset = true }
+                                    .buttonStyle(ActionButtonStyle(color: Theme.red, filled: false))
+                                    .padding(14)
+                            }
+                            Text("Puts every session back in the group of the folder it started in.")
+                                .font(Theme.body(13))
+                                .foregroundStyle(Theme.textTertiary)
+                        }
+                    }
                     section("About") {
                         row("Version", Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                         divider
@@ -129,6 +144,16 @@ struct SettingsView: View {
             automatic = DictationLanguage.names(for: [device].compactMap { $0 }).first?.name
         }
         .sheet(isPresented: $scanning) { ScannerSheet() }
+        .confirmationDialog("Reset groups?", isPresented: $confirmingReset, titleVisibility: .visible) {
+            Button("Reset groups", role: .destructive) {
+                var groups = SessionGroups(data: groupsData)
+                groups.reset()
+                groupsData = groups.data
+            }
+            .accessibilityIdentifier("confirm-reset-groups")
+        } message: {
+            Text("The groups you made are removed.")
+        }
         .confirmationDialog(
             "Unpair \(connection.macName ?? "this Mac")?", isPresented: $confirmingUnpair, titleVisibility: .visible
         ) {

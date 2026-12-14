@@ -114,6 +114,8 @@ let router = PhoneRouter(
         return addresses
     })
 let phoneServer = PhoneServer(store: store, router: router, macName: Host.current().localizedName ?? "Mac")
+// Transcripts are read only while a phone is there to show what they say.
+phoneServer.onConnectionsChanged = { Task { await hub.setPhoneWatching(phoneServer.hasConnections) } }
 relay.phone = phoneServer
 
 let hookSocket = env["TOUCHYTUA_HOOK_SOCKET"] ?? runDir + "/hook.sock"
@@ -136,6 +138,7 @@ do {
 let reapSeconds = env["TOUCHYTUA_REAP_SECONDS"].flatMap(Double.init) ?? 60
 Task {
     await hub.restore(savedSessions)
+    await hub.setPhoneWatching(phoneServer.hasConnections)
     // Restored sessions send no event: their folders are offered too.
     for session in await hub.sessions.values { desk.note(cwd: session.cwd) }
     while true {

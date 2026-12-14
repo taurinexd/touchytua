@@ -17,6 +17,13 @@ final class PhoneServer: @unchecked Sendable {
     private var connections: [ObjectIdentifier: PhoneConnection] = [:]
     private var bonjour: DNSServiceRef?
     private let limit = ConnectionLimit(max: 16)
+    /// Told when a phone connects or goes.
+    var onConnectionsChanged: (@Sendable () -> Void)?
+
+    var hasConnections: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return !connections.isEmpty
+    }
     /// How long a new connection has to say hello before it is dropped.
     private let greetingSeconds = ProcessInfo.processInfo.environment["TOUCHYTUA_GREETING_SECONDS"]
         .flatMap(Double.init) ?? 10
@@ -122,8 +129,10 @@ final class PhoneServer: @unchecked Sendable {
                                          sendFrame: { writer.write(WebSocket.encodeFrame(opcode: WebSocket.opBinary, payload: $0)) },
                                          close: { writer.shutdown() })
         lock.lock(); connections[ObjectIdentifier(connection)] = connection; lock.unlock()
+        onConnectionsChanged?()
         defer {
             lock.lock(); connections[ObjectIdentifier(connection)] = nil; lock.unlock()
+            onConnectionsChanged?()
             writer.shutdown()
             close(fd)
         }

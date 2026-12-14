@@ -147,6 +147,7 @@ private func env(
         _ = await hub.handle(env("UserPromptSubmit", at: start))
         _ = await hub.handle(env("Stop", at: start + 10, extra: ["transcript_path": .string(fixture)]))
         #expect(await hub.sessions["s1"]?.round?.tokens == nil)
+        #expect(await hub.sessions["s1"]?.title != "vecchio prompt")
         // A phone that comes back finds the count at the next event.
         await hub.setPhoneWatching(true)
         _ = await hub.handle(env("Stop", at: start + 20, extra: ["transcript_path": .string(fixture)]))

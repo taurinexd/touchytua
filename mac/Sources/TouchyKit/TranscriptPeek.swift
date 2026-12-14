@@ -1,12 +1,17 @@
 import Foundation
 // Ported from Meowtch (VedettaKit/TranscriptPeek.swift, MIT, same author).
 
-/// Parses the transcript's ISO8601-with-fractional-seconds timestamps.
-/// A fresh formatter per call keeps this free of shared mutable state.
-private func parseTimestamp(_ string: String) -> Date? {
+/// Parses the transcript's ISO8601-with-fractional-seconds timestamps. One
+/// formatter for all: making one costs far more than a parse, and it is
+/// thread-safe once its options are set.
+private nonisolated(unsafe) let timestampFormatter: ISO8601DateFormatter = {
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    return formatter.date(from: string)
+    return formatter
+}()
+
+private func parseTimestamp(_ string: String) -> Date? {
+    timestampFormatter.date(from: string)
 }
 
 /// Bounded, tolerant reader for Claude Code transcript JSONL files:

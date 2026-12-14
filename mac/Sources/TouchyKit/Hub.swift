@@ -385,9 +385,11 @@ public actor Hub {
                 lookAgain(id, path: path, roundStartedAt: start)
             }
         }
-        let peek = TranscriptPeek.read(path: path)
-        if let title = peek.sessionName ?? peek.aiTitle ?? peek.firstUserPrompt, !title.isEmpty {
-            session.title = title
+        if phoneWatching {
+            let peek = TranscriptPeek.read(path: path)
+            if let title = peek.sessionName ?? peek.aiTitle ?? peek.firstUserPrompt, !title.isEmpty {
+                session.title = title
+            }
         }
         sessions[id] = session
     }
@@ -397,7 +399,7 @@ public actor Hub {
     /// the only other name is the prompt, and sessions waiting for an
     /// approval must be told apart.
     private func nameSession(_ id: String, _ envelope: HookEnvelope) {
-        guard let path = envelope.event["transcript_path"]?.stringValue else { return }
+        guard phoneWatching, let path = envelope.event["transcript_path"]?.stringValue else { return }
         let peek = TranscriptPeek.read(path: path)
         if let title = peek.sessionName ?? peek.aiTitle, !title.isEmpty { sessions[id]?.title = title }
     }

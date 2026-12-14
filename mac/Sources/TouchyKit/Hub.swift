@@ -29,6 +29,11 @@ public actor Hub {
     /// How long a running token count stays as it is: the transcript is
     /// not read at every tool call.
     static let countEvery: Double = 5
+    /// Each session's running count, read on from where it stopped.
+    private var counters: [String: RoundTokenCounter] = [:]
+    /// Whether a phone is connected. Without one nobody sees the counts, so
+    /// the transcripts are not read at all.
+    private var phoneWatching = true
     /// A mode chosen on the phone, on its way into a session.
     private struct ModeChange {
         let mode: String
@@ -201,7 +206,7 @@ public actor Hub {
             if let path = envelope.event["transcript_path"]?.stringValue,
                envelope.capturedAt - (countedAt[id] ?? -.infinity) >= Self.countEvery {
                 countedAt[id] = envelope.capturedAt
-                round.tokens = RoundStats.outputTokens(transcriptPath: path, since: round.startedAt) ?? round.tokens
+                round.tokens = outputTokens(id, path: path, since: round.startedAt) ?? round.tokens
             }
         default:
             return
@@ -314,6 +319,7 @@ public actor Hub {
             transcripts[id] = nil
             boards[id] = nil
             countedAt[id] = nil
+            counters[id] = nil
             await pending.cancelAll(sessionId: id, by: .terminal)
             onChange(.sessionRemoved(id: id))
             save()
@@ -374,8 +380,10 @@ public actor Hub {
         guard var session = sessions[id],
               let path = envelope.event["transcript_path"]?.stringValue else { return }
         if let start = session.round?.startedAt {
-            session.round?.tokens = RoundStats.outputTokens(transcriptPath: path, since: start)
-            lookAgain(id, path: path, roundStartedAt: start)
+            if phoneWatching {
+                session.round?.tokens = outputTokens(id, path: path, since: start)
+                lookAgain(id, path: path, roundStartedAt: start)
+            }
         }
         let peek = TranscriptPeek.read(path: path)
         if let title = peek.sessionName ?? peek.aiTitle ?? peek.firstUserPrompt, !title.isEmpty {
@@ -394,6 +402,18 @@ public actor Hub {
         if let title = peek.sessionName ?? peek.aiTitle, !title.isEmpty { sessions[id]?.title = title }
     }
 
+    public func setPhoneWatching(_ watching: Bool) {
+        phoneWatching = watching
+        // Counts start over when a phone comes back: nothing was read meanwhile.
+        if !watching { counters = [:] }
+    }
+
+    /// Nil without a phone: nobody to show it to.
+    private func outputTokens(_ id: String, path: String, since: Date) -> Int? {
+        guard phoneWatching else { return nil }
+        return counters[id, default: RoundTokenCounter()].count(transcriptPath: path, since: since)
+    }
+
     private func lookAgain(_ id: String, path: String, roundStartedAt start: Date) {
         let (delays, pause) = (secondLooks, pause)
         Task { [weak self] in
@@ -409,7 +429,7 @@ public actor Hub {
         guard var session = sessions[id], session.round?.startedAt == start, session.round?.endedAt != nil else {
             return false
         }
-        if let tokens = RoundStats.outputTokens(transcriptPath: path, since: start), tokens != session.round?.tokens {
+        if let tokens = outputTokens(id, path: path, since: start), tokens != session.round?.tokens {
             session.round?.tokens = tokens
             sessions[id] = session
             onChange(.session(session))

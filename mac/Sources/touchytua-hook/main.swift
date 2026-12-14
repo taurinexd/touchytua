@@ -84,35 +84,48 @@ func daemonIsRestarting() -> Bool {
     return Date().timeIntervalSince(changed) < patience
 }
 
-// 4. Send, half-close, wait for one reply line. No read timeout: for
-//    permission requests the daemon holds the line until the phone (or the
-//    terminal) decides; Claude Code's own hook timeout is the cap.
-func exchange(_ fd: Int32) -> Data {
+// 4. Send, half-close, wait for one reply line. A permission request waits
+//    as long as it takes: the daemon holds the line until the phone (or the
+//    terminal) decides, and Claude Code's own hook timeout is the cap.
+//    Anything else is answered at once by a daemon that is well: one that
+//    is not must not keep a process per event waiting on it.
+let holds = payload["hook_event_name"] as? String == "PermissionRequest"
+let replySeconds = env["TOUCHYTUA_HOOK_REPLY_SECONDS"].flatMap(Double.init) ?? 10
+
+/// The reply, and whether the wait for it ran out: then the hook gives up
+/// rather than hand the event to a daemon that is merely slow.
+func exchange(_ fd: Int32) -> (reply: Data, timedOut: Bool) {
+    var timedOut = false
+    if !holds {
+        var limit = timeval(tv_sec: Int(replySeconds), tv_usec: Int32((replySeconds - replySeconds.rounded(.down)) * 1e6))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size))
+    }
     data.withUnsafeBytes { raw in _ = write(fd, raw.baseAddress, raw.count) }
     shutdown(fd, SHUT_WR)
     var reply = Data()
     var chunk = [UInt8](repeating: 0, count: 64 << 10)
     while true {
         let n = read(fd, &chunk, chunk.count)
+        if n < 0, errno == EAGAIN || errno == EWOULDBLOCK { timedOut = true }
         if n <= 0 { break }
         reply.append(contentsOf: chunk[0..<n])
         if chunk[0..<n].contains(0x0A) { break }
     }
     close(fd)
-    return reply
+    return (reply, timedOut)
 }
 
 guard var fd = connectToDaemon() ?? (daemonIsRestarting() ? waitForDaemon() : nil) else { exit(0) }
-var reply = exchange(fd)
+var (reply, timedOut) = exchange(fd)
 // The daemon always answers, at least `{}`. Nothing at all means it went
 // away holding this event: give it to the daemon that comes back, so a
 // permission request waiting for the phone survives a restart.
 var resends = 0
-while reply.isEmpty, resends < 3 {
+while reply.isEmpty, !timedOut, resends < 3 {
     guard let again = waitForDaemon() else { exit(0) }
     fd = again
     resends += 1
-    reply = exchange(fd)
+    (reply, timedOut) = exchange(fd)
 }
 
 // 5. Relay a non-trivial reply as the hook's JSON output.

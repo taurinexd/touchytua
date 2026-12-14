@@ -71,4 +71,15 @@ out=$(echo '{"hook_event_name":"PermissionRequest","session_id":"x"}' | TOUCHYTU
 end=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000')
 kill $NC 2>/dev/null; wait $NC 2>/dev/null
 [ $code -eq 0 ] && [ -z "$out" ] && [ $((end-start)) -lt 2500 ] && echo "PASS h (gives up after its patience, $((end-start)) ms)" || { echo "FAIL h: code=$code out=$out ms=$((end-start))"; fail=1; }
+
+# (i) a daemon that takes the event and never answers: anything but a
+# permission request stops waiting, so stuck hooks cannot pile up.
+mkdir -p "$TMP/run5"
+python3 -c 'import socket,sys,time; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.listen(8); c=[s.accept()[0] for _ in range(1)]; time.sleep(30)' "$TMP/run5/hook.sock" &
+PY=$!; for _ in 1 2 3 4 5 6 7 8 9 10; do [ -S "$TMP/run5/hook.sock" ] && break; sleep 0.2; done
+start=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000')
+out=$(echo '{"hook_event_name":"PostToolUse","session_id":"x"}' | TOUCHYTUA_HOOK_REPLY_SECONDS=1 TOUCHYTUA_HOOK_SOCKET="$TMP/run5/hook.sock" "$BIN"); code=$?
+end=$(perl -MTime::HiRes=time -e 'printf "%d", time*1000')
+kill $PY 2>/dev/null; wait $PY 2>/dev/null
+[ $code -eq 0 ] && [ -z "$out" ] && [ $((end-start)) -lt 2500 ] && echo "PASS i (stops waiting for a silent daemon, $((end-start)) ms)" || { echo "FAIL i: code=$code out=$out ms=$((end-start))"; fail=1; }
 exit $fail

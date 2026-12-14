@@ -5,7 +5,7 @@ import Foundation
 /// Mac left behind.
 public enum Release {
     /// The same as in the plugin's manifest.
-    public static let plugin = "0.3.13"
+    public static let plugin = "0.3.14"
 
     /// True when `version` comes before `wanted`. A Mac that says no
     /// version, or one that cannot be read, is older than any that does.

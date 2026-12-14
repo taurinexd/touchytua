@@ -139,6 +139,20 @@ private func env(
         #expect(await hub.pending.openRequests.isEmpty)
     }
 
+    /// No phone, nobody to show a count to: the transcript is not read.
+    @Test func withoutAPhoneTheTranscriptIsNotRead() async {
+        let hub = Hub()
+        await hub.setPhoneWatching(false)
+        let start = ISO8601DateFormatter().date(from: "2026-11-06T10:05:00Z")!.timeIntervalSince1970
+        _ = await hub.handle(env("UserPromptSubmit", at: start))
+        _ = await hub.handle(env("Stop", at: start + 10, extra: ["transcript_path": .string(fixture)]))
+        #expect(await hub.sessions["s1"]?.round?.tokens == nil)
+        // A phone that comes back finds the count at the next event.
+        await hub.setPhoneWatching(true)
+        _ = await hub.handle(env("Stop", at: start + 20, extra: ["transcript_path": .string(fixture)]))
+        #expect(await hub.sessions["s1"]?.round?.tokens == 1700)
+    }
+
     @Test func stopEnrichesRoundFromTranscript() async {
         let hub = Hub()
         let start = ISO8601DateFormatter().date(from: "2026-11-06T10:05:00Z")!.timeIntervalSince1970
